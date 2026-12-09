@@ -313,23 +313,6 @@
   </div>
 
 
-  <!-- ========================================
-       テスト送信
-  ========================================= -->
-
-  <div class="test-area">
-
-    <div class="test-title">
-      通信テスト
-    </div>
-
-    <button onclick="testSend()">
-      テスト送信
-    </button>
-
-  </div>
-
-
 
 <script>
 
@@ -1159,151 +1142,6 @@ function onDisconnected() {
 
 
 // ==================================================
-// テスト送信
-//
-// 固定値
-// CO2：500
-// 温度：25.0
-// 湿度：50.0
-//
-// をApps Scriptへ送信
-// ==================================================
-
-async function testSend() {
-
-
-  const saveStatus =
-    document.getElementById(
-      "saveStatus"
-    );
-
-
-  const testData = {
-
-
-    classroomId:
-      "TEST",
-
-
-    sensorId:
-      "AirSensor-Test01",
-
-
-    co2:
-      500,
-
-
-    co2Risk:
-      "良好",
-
-
-    temperature:
-      25.0,
-
-
-    humidity:
-      50.0,
-
-
-    wbgt:
-      21.6,
-
-
-    wbgtRisk:
-      "注意"
-
-
-  };
-
-
-  try {
-
-
-    saveStatus.textContent =
-      "テストデータ送信中...";
-
-
-
-    await fetch(
-
-      APPS_SCRIPT_URL,
-
-      {
-
-
-        method:
-          "POST",
-
-
-        mode:
-          "no-cors",
-
-
-        // 学校Googleアカウントの
-        // 認証情報を送信
-        credentials:
-          "include",
-
-
-        headers: {
-
-          "Content-Type":
-            "text/plain;charset=utf-8"
-
-        },
-
-
-        body:
-          JSON.stringify(
-            testData
-          )
-
-
-      }
-
-    );
-
-
-
-    saveStatus.textContent =
-      "テスト送信処理を実行しました";
-
-
-    alert(
-      "テスト送信処理を実行しました"
-    );
-
-
-  }
-
-
-  catch (error) {
-
-
-    console.error(
-      error
-    );
-
-
-    saveStatus.textContent =
-      "送信エラー：" +
-      error.message;
-
-
-    alert(
-      "送信エラー：" +
-      error.message
-    );
-
-
-  }
-
-
-}
-
-
-
-// ==================================================
 // 実際のセンサーデータを
 // スプレッドシートへ送信
 // ==================================================
@@ -1337,6 +1175,32 @@ async function sendToSpreadsheet() {
 
     saveStatus.textContent =
       "スプレッドシート保存：測定値待機中";
+
+
+    return;
+
+  }
+
+
+
+  // ----------------------------------------------
+  // センサーからの通知が止まっていれば送信しない
+  //
+  // 「接続中」のまま通知だけ止まると、
+  // 古い値が残るため、受信時刻で判定する
+  // ----------------------------------------------
+
+  if (
+
+    lastNotificationTime === null ||
+
+    Date.now() - lastNotificationTime > STALE_THRESHOLD_MS
+
+  ) {
+
+
+    saveStatus.textContent =
+      "スプレッドシート保存：センサーの更新が止まっているため送信していません";
 
 
     return;
