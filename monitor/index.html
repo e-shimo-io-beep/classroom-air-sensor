@@ -119,7 +119,7 @@
 // 1つの [ ... ] が、画面の1段です。
 const ROOMS = [
   { floor: "3階", rooms: [
-    { name: "3-1", id: "" }, { name: "3-2", id: "" }, { name: "3-3", id: "" }, { name: "3-4", id: "" }, { name: "3-5", id: "" },
+    { name: "3-1", id: "" }, { name: "3-2", id: "" }, { name: "3-3", id: "" }, { name: "3-4", id: "" }, { name: "3-5", id: "3-5", sheet: "3-5" },
   ]},
   { floor: "2階", rooms: [
     { name: "2-1", id: "" }, { name: "2-2", id: "" }, { name: "2-3", id: "" }, { name: "2-4", id: "" }, { name: "2-5", id: "" },
@@ -284,26 +284,34 @@ function showStatus(msg, isError) {
   s.classList.toggle("error", !!isError);
 }
 
-let script = null, timer = null;
+// 読むタブは「受信データ」と、ROOMS に sheet が書かれた教室のタブ
+const SHEETS = [...new Set([SHEET_NAME, ...ROOMS.flatMap(f => f.rooms.map(r => r.sheet).filter(Boolean))])];
+let loadSeq = 0;
 function load() {
-  if (script) script.remove();
-  clearTimeout(timer);
-  script = document.createElement("script");
-  const q = encodeURIComponent("select * order by A desc limit 500");
-  script.src = "https:/" + "/docs.google.com/spreadsheets/d/" + SHEET_ID +
-    "/gviz/tq?tqx=out:json;responseHandler:onSheet&sheet=" + encodeURIComponent(SHEET_NAME) +
-    "&tq=" + q + "&t=" + Date.now();
-  script.onerror = fail;
-  timer = setTimeout(fail, 20000);
-  document.head.appendChild(script);
-}
-function fail() {
-  clearTimeout(timer);
-  showStatus("スプレッドシートを読めません。ネットワークを確認してください（1分後に再試行）", true);
+  const seq = ++loadSeq;
+  SHEETS.forEach((name, i) => {
+    const cb = "onSheet" + seq + "_" + i;
+    const s = document.createElement("script");
+    const done = () => { clearTimeout(t); s.remove(); window[cb] = () => {}; };
+    const bad = () => {
+      done();
+      if (seq === loadSeq) showStatus("スプレッドシートを読めません。ネットワークを確認してください（1分後に再試行）", true);
+    };
+    const t = setTimeout(bad, 20000);
+    window[cb] = res => {
+      done();
+      if (seq !== loadSeq) return;
+      if (res.status !== "ok") return bad();
+      onSheet(res);
+    };
+    s.src = "https:/" + "/docs.google.com/spreadsheets/d/" + SHEET_ID +
+      "/gviz/tq?tqx=out:json;responseHandler:" + cb + "&sheet=" + encodeURIComponent(name) +
+      "&tq=" + encodeURIComponent("select * order by A desc limit 500") + "&t=" + Date.now();
+    s.onerror = bad;
+    document.head.appendChild(s);
+  });
 }
 function onSheet(res) {
-  clearTimeout(timer);
-  if (res.status !== "ok") return fail();
   const next = {};
   for (const row of res.table.rows) {
     const x = row.c.map(c => c ? c.v : null);
@@ -312,7 +320,7 @@ function onSheet(res) {
     next[x[1]] = { time: new Date(m[1], m[2], m[3], m[4], m[5], m[6]).getTime(),
       co2: x[3], co2Label: x[4], temp: x[5], hum: x[6], wbgt: x[7], wbgtLabel: x[8] };
   }
-  latest = next;
+  Object.assign(latest, next);
   loadedAt = new Date();
   showStatus("最終読み込み " + loadedAt.toLocaleTimeString("ja-JP") + "（1分ごとに更新）");
   render();
@@ -386,7 +394,7 @@ function loadHistory(i) {
   const q = "select A,D,F,G,H,E where B = '" + histRoom.id.replace(/'/g, "") + "' and A >= " +
     sqlTime(t0) + " and A < " + sqlTime(t1) + " order by A";
   s.src = "https:/" + "/docs.google.com/spreadsheets/d/" + SHEET_ID +
-    "/gviz/tq?tqx=out:json;responseHandler:" + cb + "&sheet=" + encodeURIComponent(SHEET_NAME) +
+    "/gviz/tq?tqx=out:json;responseHandler:" + cb + "&sheet=" + encodeURIComponent(histRoom.sheet || SHEET_NAME) +
     "&tq=" + encodeURIComponent(q) + "&t=" + Date.now();
   s.onerror = bad;
   document.head.appendChild(s);
