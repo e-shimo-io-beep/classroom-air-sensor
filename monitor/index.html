@@ -33,6 +33,27 @@
   .time { font-size: 12px; color: #52606d; margin-top: 6px; }
   .time.old { color: #b42318; font-weight: bold; }
   .none { margin-top: 36px; text-align: center; font-size: 13px; }
+  .card.click { cursor: pointer; }
+  .card.click:hover, .card.click:focus-visible { box-shadow: 0 2px 10px #0000002e; outline: none; }
+  .more { font-size: 12px; color: #1c5cab; margin-top: 6px; }
+  dialog { width: min(820px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); border: none;
+           border-radius: 14px; padding: 14px; color: #1f2933; background: #fcfcfb; }
+  dialog::backdrop { background: #0006; }
+  .dhead { display: flex; align-items: center; justify-content: space-between; }
+  .dhead h3 { margin: 0; font-size: 18px; }
+  .btn { font: inherit; font-size: 14px; padding: 8px 14px; border-radius: 999px; border: 1px solid #cbd2d9;
+         background: #fff; color: #1f2933; cursor: pointer; }
+  .btn.on { background: #1f2933; border-color: #1f2933; color: #fff; }
+  .ranges { display: flex; gap: 6px; flex-wrap: wrap; margin: 12px 0 4px; }
+  #hmsg { font-size: 13px; color: #52606d; margin: 8px 0; }
+  .chart { margin-top: 16px; }
+  .chart h4 { margin: 0; font-size: 14px; }
+  .chart .sum { font-size: 12px; color: #52606d; margin-top: 2px; }
+  .plot { position: relative; }
+  .plot svg { display: block; width: 100%; touch-action: pan-y; }
+  .plot text { font-size: 11px; fill: #52606d; }
+  .tip { position: absolute; top: 0; display: none; pointer-events: none; background: #1f2933; color: #fff;
+         font-size: 12px; padding: 4px 8px; border-radius: 6px; white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -41,6 +62,13 @@
   <div id="status">読み込み中…</div>
 </header>
 <main id="main"></main>
+
+<dialog id="hist">
+  <div class="dhead"><h3 id="htitle"></h3><button class="btn" id="hclose">閉じる</button></div>
+  <div class="ranges" id="hranges"></div>
+  <div id="hmsg"></div>
+  <div id="hcharts"></div>
+</dialog>
 
 <script>
 // 教室の並び順。ここを書き換えて保存すると、画面の並びが変わります。
@@ -83,6 +111,13 @@ function el(tag, cls, text) {
 function card(room) {
   const c = el("div", "card");
   c.appendChild(el("div", "name", room.name));
+  if (room.id) {
+    c.classList.add("click");
+    c.tabIndex = 0;
+    c.setAttribute("role", "button");
+    c.onclick = () => openHistory(room);
+    c.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openHistory(room); } };
+  }
   const d = room.id && latest[room.id];
   if (!d) {
     c.classList.add("empty");
@@ -111,6 +146,7 @@ function card(room) {
   c.appendChild(el("div", "time" + (stale ? " old" : ""),
     stale ? "届いていません（最後は " + (t.getMonth() + 1) + "/" + t.getDate() + " " + hm + "）"
           : hm + " 更新（" + min + "分前）"));
+  c.appendChild(el("div", "more", "これまでのデータを見る ›"));
   return c;
 }
 
@@ -165,6 +201,175 @@ function onSheet(res) {
   loadedAt = new Date();
   showStatus("最終読み込み " + loadedAt.toLocaleTimeString("ja-JP") + "（1分ごとに更新）");
   render();
+}
+
+// ---- 教室ごとの履歴 ----
+const DAY = 864e5;
+const RANGES = [
+  { label: "今日",   from: -0,  to: 1, bucket: 5 },
+  { label: "昨日",   from: -1,  to: 0, bucket: 5 },
+  { label: "1週間",  from: -6,  to: 1, bucket: 30 },
+  { label: "1か月",  from: -29, to: 1, bucket: 120 },
+];
+const SERIES = [
+  { title: "CO2",  unit: "ppm", col: 1, digits: 0 },
+  { title: "温度", unit: "℃",  col: 2, digits: 1 },
+  { title: "湿度", unit: "%",   col: 3, digits: 1 },
+  { title: "WBGT（推定）", unit: "", col: 4, digits: 1 },
+];
+let histRoom = null, histRange = 0, histSeq = 0;
+const dlg = document.getElementById("hist");
+document.getElementById("hclose").onclick = () => dlg.close();
+dlg.addEventListener("close", () => { histSeq++; });
+
+function openHistory(room) {
+  histRoom = room;
+  document.getElementById("htitle").textContent = room.name;
+  dlg.showModal();
+  loadHistory(0);
+}
+
+function pad2(n) { return String(n).padStart(2, "0"); }
+function sqlTime(t) {
+  const d = new Date(t);
+  return "datetime '" + d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + " 00:00:00'";
+}
+
+function loadHistory(i) {
+  histRange = i;
+  const seq = ++histSeq;
+  const box = document.getElementById("hranges");
+  box.replaceChildren(...RANGES.map((r, k) => {
+    const b = el("button", "btn" + (k === i ? " on" : ""), r.label);
+    b.onclick = () => loadHistory(k);
+    return b;
+  }));
+  const msg = document.getElementById("hmsg");
+  msg.textContent = "読み込み中…";
+  document.getElementById("hcharts").replaceChildren();
+  const r = RANGES[i], now = new Date();
+  const midnight = k => new Date(now.getFullYear(), now.getMonth(), now.getDate() + k).getTime();
+  const t0 = midnight(r.from), t1 = midnight(r.to);
+  const cb = "onHistory" + seq;
+  const s = document.createElement("script");
+  const done = () => { clearTimeout(to); s.remove(); window[cb] = () => {}; };
+  const bad = () => { done(); if (seq === histSeq) msg.textContent = "読み込めませんでした。もう一度ボタンを押してください。"; };
+  const to = setTimeout(bad, 30000);
+  window[cb] = res => {
+    done();
+    if (seq !== histSeq) return;
+    if (res.status !== "ok") return bad();
+    const rows = [];
+    for (const row of res.table.rows) {
+      const x = row.c.map(c => c ? c.v : null);
+      const m = /Date\((\d+),(\d+),(\d+),(\d+),(\d+),(\d+)\)/.exec(x[0] || "");
+      if (m) rows.push([new Date(m[1], m[2], m[3], m[4], m[5], m[6]).getTime(), x[1], x[2], x[3], x[4]]);
+    }
+    drawHistory(rows, t0, t1, r);
+  };
+  const q = "select A,D,F,G,H where B = '" + histRoom.id.replace(/'/g, "") + "' and A >= " +
+    sqlTime(t0) + " and A < " + sqlTime(t1) + " order by A";
+  s.src = "https:/" + "/docs.google.com/spreadsheets/d/" + SHEET_ID +
+    "/gviz/tq?tqx=out:json;responseHandler:" + cb + "&sheet=" + encodeURIComponent(SHEET_NAME) +
+    "&tq=" + encodeURIComponent(q) + "&t=" + Date.now();
+  s.onerror = bad;
+  document.head.appendChild(s);
+}
+
+function drawHistory(rows, t0, t1, r) {
+  const msg = document.getElementById("hmsg");
+  const root = document.getElementById("hcharts");
+  root.replaceChildren();
+  if (!rows.length) { msg.textContent = "この期間のデータはありません。"; return; }
+  msg.textContent = r.bucket > 5
+    ? (r.bucket >= 60 ? r.bucket / 60 + "時間" : r.bucket + "分") + "ごとの平均です。線が切れている所は、データがない時間です。"
+    : "線が切れている所は、データがない時間です。";
+  for (const sr of SERIES) root.appendChild(chart(rows, t0, t1, r, sr));
+}
+
+function chart(rows, t0, t1, r, sr) {
+  const wrap = el("div", "chart");
+  wrap.appendChild(el("h4", "", sr.title + (sr.unit ? "（" + sr.unit + "）" : "")));
+  const raw = rows.map(x => x[sr.col]).filter(v => typeof v === "number");
+  if (!raw.length) { wrap.appendChild(el("div", "sum", "データなし")); return wrap; }
+  let lo = Infinity, hi = -Infinity, total = 0;
+  for (const v of raw) { lo = Math.min(lo, v); hi = Math.max(hi, v); total += v; }
+  const f = v => v.toFixed(sr.digits);
+  wrap.appendChild(el("div", "sum", "最低 " + f(lo) + "　平均 " + f(total / raw.length) + "　最高 " + f(hi)));
+
+  const B = r.bucket * 60000, map = new Map();
+  for (const x of rows) {
+    const v = x[sr.col];
+    if (typeof v !== "number") continue;
+    const k = Math.floor((x[0] - t0) / B), o = map.get(k) || { s: 0, n: 0 };
+    o.s += v; o.n++; map.set(k, o);
+  }
+  const pts = [...map].map(([k, o]) => [t0 + (k + .5) * B, o.s / o.n]);
+
+  const plot = el("div", "plot");
+  wrap.appendChild(plot);
+  requestAnimationFrame(() => {
+    const W = Math.max(280, plot.clientWidth), H = 150, L = 38, R = 10, T = 10, Bm = 22;
+    const margin = (hi - lo) * .12 || 1;
+    const y0 = lo - margin, y1 = hi + margin;
+    const X = t => L + (t - t0) / (t1 - t0) * (W - L - R);
+    const Y = v => T + (y1 - v) / (y1 - y0) * (H - T - Bm);
+    let svg = "";
+    for (let k = 0; k < 3; k++) {
+      const v = lo + (hi - lo) * k / 2, y = Y(v);
+      svg += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y + '" y2="' + y + '" stroke="#e4e7eb"/>' +
+             '<text x="' + (L - 5) + '" y="' + (y + 4) + '" text-anchor="end">' + f(v) + '</text>';
+      if (hi === lo) break;
+    }
+    const days = Math.round((t1 - t0) / DAY);
+    const ticks = [];
+    if (days <= 1) for (let h = 0; h <= 24; h += 6) ticks.push([t0 + h * 36e5, h + "時"]);
+    else for (let d = 0; d < days; d += (days > 10 ? 7 : W < 500 ? 2 : 1)) {
+      const t = t0 + d * DAY, dt = new Date(t);
+      ticks.push([t, (dt.getMonth() + 1) + "/" + dt.getDate()]);
+    }
+    ticks.forEach(([t, s], k) => {
+      const a = k === 0 ? "start" : X(t) > W - R - 20 ? "end" : "middle";
+      svg += '<text x="' + X(t) + '" y="' + (H - 6) + '" text-anchor="' + a + '">' + s + '</text>';
+    });
+    let d = "", prev = null;
+    pts.forEach(([t, v], k) => {
+      const joined = prev !== null && t - prev <= B * 2.5;
+      d += (joined ? "L" : "M") + X(t).toFixed(1) + " " + Y(v).toFixed(1);
+      const next = pts[k + 1];
+      if (!joined && (!next || next[0] - t > B * 2.5))
+        svg += '<circle cx="' + X(t) + '" cy="' + Y(v) + '" r="2" fill="#2a78d6"/>';
+      prev = t;
+    });
+    svg += '<path d="' + d + '" fill="none" stroke="#2a78d6" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>' +
+           '<g class="cross" style="display:none"><line y1="' + T + '" y2="' + (H - Bm) + '" stroke="#9aa5b1"/>' +
+           '<circle r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/></g>';
+    plot.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img">' + svg + '</svg>';
+    const tip = el("div", "tip");
+    plot.appendChild(tip);
+    const g = plot.querySelector(".cross"), s = plot.querySelector("svg");
+    const move = e => {
+      const box = s.getBoundingClientRect(), px = (e.clientX - box.left) / box.width * W;
+      let best = pts[0];
+      for (const p of pts) if (Math.abs(X(p[0]) - px) < Math.abs(X(best[0]) - px)) best = p;
+      const x = X(best[0]);
+      g.style.display = "";
+      g.querySelector("line").setAttribute("x1", x);
+      g.querySelector("line").setAttribute("x2", x);
+      g.querySelector("circle").setAttribute("cx", x);
+      g.querySelector("circle").setAttribute("cy", Y(best[1]));
+      const dt = new Date(best[0] - B / 2);
+      tip.textContent = (dt.getMonth() + 1) + "/" + dt.getDate() + " " + dt.getHours() + ":" + pad2(dt.getMinutes()) +
+        "　" + f(best[1]) + sr.unit;
+      tip.style.display = "block";
+      const left = x / W * box.width;
+      tip.style.left = Math.min(Math.max(0, left - tip.offsetWidth / 2), box.width - tip.offsetWidth) + "px";
+    };
+    s.addEventListener("pointermove", move);
+    s.addEventListener("pointerdown", move);
+    s.addEventListener("pointerleave", () => { g.style.display = "none"; tip.style.display = "none"; });
+  });
+  return wrap;
 }
 
 render();
