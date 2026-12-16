@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>教室環境モニター</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; background: #eef1f4; color: #1f2933;
+         font-family: "BIZ UDPGothic", "Yu Gothic UI", Meiryo, sans-serif; }
+  header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
+  h1 { font-size: 22px; margin: 0; }
+  #status { font-size: 13px; color: #52606d; }
+  #status.error { color: #b42318; font-weight: bold; }
+  .floor h2 { font-size: 15px; color: #52606d; margin: 20px 0 8px; }
+  .grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .card { background: #fff; border-radius: 12px; padding: 12px; border-top: 8px solid #cbd2d9;
+          min-height: 168px; box-shadow: 0 1px 3px #0000001a; }
+  .card .name { font-weight: bold; font-size: 16px; }
+  .card.empty { background: #f7f9fa; color: #9aa5b1; box-shadow: none; }
+  .card.stale { border-top-color: #7b8794; }
+  .card.stale .body { opacity: .45; }
+  .c0 { border-top-color: #2e9e5b; } .c1 { border-top-color: #e6b800; }
+  .c2 { border-top-color: #f07d1a; } .c3 { border-top-color: #d92d20; }
+  .co2 { font-size: 42px; font-weight: bold; line-height: 1.1; margin-top: 6px; }
+  .co2 small { font-size: 13px; font-weight: normal; margin-left: 4px; }
+  .badges { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+  .badge { font-size: 12px; padding: 2px 8px; border-radius: 999px; }
+  .b0 { background: #dcf2e4; color: #1c6b3c; } .b1 { background: #fdf0b8; color: #6e5700; }
+  .b2 { background: #fde1c8; color: #8a4200; } .b3 { background: #fbd5d2; color: #8c1d15; }
+  .vals { font-size: 14px; display: flex; gap: 12px; flex-wrap: wrap; }
+  .time { font-size: 12px; color: #52606d; margin-top: 6px; }
+  .time.old { color: #b42318; font-weight: bold; }
+  .none { margin-top: 36px; text-align: center; font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>教室環境モニター</h1>
+  <div id="status">読み込み中…</div>
+</header>
+<main id="main"></main>
+
+<script>
+// 教室の並び順。ここを書き換えて保存すると、画面の並びが変わります。
+//   name : 画面に出る名前
+//   id   : スプレッドシートの「教室ID」と同じ文字（センサーがまだ無い教室は "" のまま）
+// 1つの [ ... ] が、画面の1段です。
+const ROOMS = [
+  { floor: "3階", rooms: [
+    { name: "3-1", id: "" }, { name: "3-2", id: "" }, { name: "3-3", id: "" }, { name: "3-4", id: "" }, { name: "3-5", id: "" },
+  ]},
+  { floor: "2階", rooms: [
+    { name: "2-1", id: "" }, { name: "2-2", id: "" }, { name: "2-3", id: "" }, { name: "2-4", id: "" }, { name: "2-5", id: "" },
+  ]},
+  { floor: "1階", rooms: [
+    { name: "1-1", id: "" }, { name: "1-2", id: "" }, { name: "1-3", id: "" }, { name: "1-4", id: "" }, { name: "1-5", id: "" },
+  ]},
+  { floor: "テスト", rooms: [
+    { name: "情報科 職員室", id: "TEST" },
+  ]},
+];
+</script>
+<script>
+const SHEET_ID = "14yxOoUvYTPIbzajFS6mMa7QNk8Zf6LOP5TGQKvm7pnU";
+const SHEET_NAME = "受信データ";
+const STALE_MIN = 20;   // スプレッドシート側の停止通知と同じ 20分
+
+// 色は、スプレッドシートに入っている判定の文字で決める（しきい値はここでは持たない）
+const CO2_LEVEL  = { "良好": 0, "要注意": 1, "換気推奨": 2, "換気必要": 3 };
+const WBGT_LEVEL = { "ほぼ安全": 0, "注意": 1, "警戒": 2, "厳重警戒": 3, "危険": 3 };
+
+let latest = {}, loadedAt = null;
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function card(room) {
+  const c = el("div", "card");
+  c.appendChild(el("div", "name", room.name));
+  const d = room.id && latest[room.id];
+  if (!d) {
+    c.classList.add("empty");
+    c.appendChild(el("div", "none", room.id ? "データなし" : "センサー未設置"));
+    return c;
+  }
+  const min = Math.floor((Date.now() - d.time) / 60000);
+  const stale = min >= STALE_MIN;
+  c.classList.add(stale ? "stale" : "c" + (CO2_LEVEL[d.co2Label] ?? 0));
+  const b = el("div", "body");
+  const co2 = el("div", "co2", d.co2 ?? "--");
+  co2.appendChild(el("small", "", "ppm"));
+  b.appendChild(co2);
+  const badges = el("div", "badges");
+  if (d.co2Label) badges.appendChild(el("span", "badge b" + (CO2_LEVEL[d.co2Label] ?? 0), "CO2 " + d.co2Label));
+  if (d.wbgtLabel) badges.appendChild(el("span", "badge b" + (WBGT_LEVEL[d.wbgtLabel] ?? 0), "暑さ " + d.wbgtLabel));
+  b.appendChild(badges);
+  const v = el("div", "vals");
+  v.appendChild(el("span", "", "温度 " + (d.temp ?? "--") + "℃"));
+  v.appendChild(el("span", "", "湿度 " + (d.hum ?? "--") + "%"));
+  v.appendChild(el("span", "", "WBGT " + (d.wbgt ?? "--")));
+  b.appendChild(v);
+  c.appendChild(b);
+  const t = new Date(d.time);
+  const hm = t.getHours() + ":" + String(t.getMinutes()).padStart(2, "0");
+  c.appendChild(el("div", "time" + (stale ? " old" : ""),
+    stale ? "届いていません（最後は " + (t.getMonth() + 1) + "/" + t.getDate() + " " + hm + "）"
+          : hm + " 更新（" + min + "分前）"));
+  return c;
+}
+
+function render() {
+  const main = document.getElementById("main");
+  main.replaceChildren();
+  for (const f of ROOMS) {
+    const s = el("section", "floor");
+    s.appendChild(el("h2", "", f.floor));
+    const g = el("div", "grid");
+    f.rooms.forEach(r => g.appendChild(card(r)));
+    s.appendChild(g);
+    main.appendChild(s);
+  }
+}
+
+function showStatus(msg, isError) {
+  const s = document.getElementById("status");
+  s.textContent = msg;
+  s.classList.toggle("error", !!isError);
+}
+
+let script = null, timer = null;
+function load() {
+  if (script) script.remove();
+  clearTimeout(timer);
+  script = document.createElement("script");
+  const q = encodeURIComponent("select * order by A desc limit 500");
+  script.src = "https:/" + "/docs.google.com/spreadsheets/d/" + SHEET_ID +
+    "/gviz/tq?tqx=out:json;responseHandler:onSheet&sheet=" + encodeURIComponent(SHEET_NAME) +
+    "&tq=" + q + "&t=" + Date.now();
+  script.onerror = fail;
+  timer = setTimeout(fail, 20000);
+  document.head.appendChild(script);
+}
+function fail() {
+  clearTimeout(timer);
+  showStatus("スプレッドシートを読めません。ネットワークを確認してください（1分後に再試行）", true);
+}
+function onSheet(res) {
+  clearTimeout(timer);
+  if (res.status !== "ok") return fail();
+  const next = {};
+  for (const row of res.table.rows) {
+    const x = row.c.map(c => c ? c.v : null);
+    const m = /Date\((\d+),(\d+),(\d+),(\d+),(\d+),(\d+)\)/.exec(x[0] || "");
+    if (!m || !x[1] || next[x[1]]) continue;   // 新しい順なので、教室ごとに最初の1行だけ使う
+    next[x[1]] = { time: new Date(m[1], m[2], m[3], m[4], m[5], m[6]).getTime(),
+      co2: x[3], co2Label: x[4], temp: x[5], hum: x[6], wbgt: x[7], wbgtLabel: x[8] };
+  }
+  latest = next;
+  loadedAt = new Date();
+  showStatus("最終読み込み " + loadedAt.toLocaleTimeString("ja-JP") + "（1分ごとに更新）");
+  render();
+}
+
+render();
+load();
+setInterval(load, 60000);
+setInterval(render, 30000);
+</script>
+</body>
+</html>
