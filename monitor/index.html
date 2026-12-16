@@ -54,6 +54,47 @@
   .plot text { font-size: 11px; fill: #52606d; }
   .tip { position: absolute; top: 0; display: none; pointer-events: none; background: #1f2933; color: #fff;
          font-size: 12px; padding: 4px 8px; border-radius: 6px; white-space: nowrap; }
+  .views { display: flex; gap: 6px; margin-top: 12px; }
+  .school { max-width: 760px; margin: 14px auto 0; }
+  .roof { height: 56px; background: #8d8b83; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+  .walls { background: #f6f3ea; border: 2px solid #8d8b83; border-top: none; padding: 10px 8px 12px; }
+  .storey { display: grid; grid-template-columns: 30px repeat(5, minmax(0, 1fr)); gap: 6px; align-items: center; }
+  .storey + .storey { margin-top: 10px; }
+  .storey .fl { font-size: 12px; color: #52606d; text-align: center; }
+  .win { font: inherit; color: #1f2933; min-width: 0; padding: 6px 2px 5px; border: 3px solid #5f5e5a; border-radius: 40% 40% 8px 8px / 18% 18% 8px 8px;
+         display: flex; flex-direction: column; align-items: center; gap: 1px; min-height: 108px; justify-content: center; background: #e4e7eb; }
+  button.win { cursor: pointer; transition: transform .15s; }
+  button.win:hover, button.win:focus-visible { transform: translateY(-3px); outline: none; }
+  .win svg { width: 56%; max-width: 54px; }
+  .win .wn { font-size: 12px; font-weight: bold; }
+  .win .wv { font-size: 13px; font-weight: bold; }
+  .win .ws { font-size: 10px; line-height: 1.25; text-align: center; }
+  .win.f0 { background: #d9efc0; } .win.f1 { background: #fdf0a8; }
+  .win.f2 { background: #fbd09a; } .win.f3 { background: #f6aaa7; animation: shake 1.6s infinite; }
+  .win.fs { background: #c9d0d8; }
+  .win.fe { color: #9aa5b1; border-color: #b4b2a9; background: repeating-linear-gradient(#e9ecef 0 9px, #dde1e6 9px 11px); }
+  @keyframes shake { 0%, 80%, 100% { rotate: 0deg; } 85% { rotate: -2.5deg; } 90% { rotate: 2.5deg; } 95% { rotate: -1.5deg; } }
+  @media (prefers-reduced-motion: reduce) { .win.f3 { animation: none; } }
+  @media (max-width: 600px) {
+    .walls { padding: 8px 4px 10px; }
+    .storey { grid-template-columns: 24px repeat(5, minmax(0, 1fr)); gap: 4px; }
+    .storey .win { border-width: 2px; padding: 5px 0; }
+    .storey .win .wv { font-size: 10px; letter-spacing: -.3px; }
+    .storey .win .ws { font-size: 9px; }
+  }
+  .annex { max-width: 220px; margin: 18px auto 0; }
+  .annex .roof { height: 34px; }
+  .annex .walls .win { width: 100%; min-height: 140px; }
+  .annex .win svg { max-width: 70px; }
+  .annex .fl2 { font-size: 12px; color: #52606d; text-align: center; margin-bottom: 6px; }
+  .heat { margin-top: 14px; display: grid; gap: 3px; align-items: center; font-size: 11px; color: #52606d; }
+  .heat .cell { height: 26px; border-radius: 4px; background: #eef1f4; border: none; padding: 0; }
+  .heat button.cell { cursor: pointer; }
+  .heat .h0 { background: #a9d97a; } .heat .h1 { background: #f5dc4e; }
+  .heat .h2 { background: #f39a3d; } .heat .h3 { background: #dc4a42; }
+  .legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; color: #52606d; margin-top: 10px; }
+  .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -2px; margin-right: 4px; }
+  #heatinfo { font-size: 13px; margin-top: 10px; min-height: 1.5em; }
 </style>
 </head>
 <body>
@@ -61,6 +102,7 @@
   <h1>教室環境モニター</h1>
   <div id="status">読み込み中…</div>
 </header>
+<div class="views" id="views"></div>
 <main id="main"></main>
 
 <dialog id="hist">
@@ -150,9 +192,82 @@ function card(room) {
   return c;
 }
 
+// ---- 校舎の画面（窓 = 教室、表情 = CO2判定） ----
+const MOODS = ["空気おいしい", "ちょっとこもってきた", "ちょっと眠い…", "窓あけて〜"];
+function face(kind) {
+  const s = ' fill="none" stroke="#3a3a37" stroke-width="3.5" stroke-linecap="round"';
+  const dots = '<circle cx="22" cy="25" r="4" fill="#3a3a37"/><circle cx="42" cy="25" r="4" fill="#3a3a37"/>';
+  const parts = {
+    0: '<path d="M16 26q6-8 12 0M36 26q6-8 12 0M19 40q13 15 26 0"' + s + '/>',
+    1: dots + '<path d="M22 44h20"' + s + '/>',
+    2: '<path d="M16 26h12M36 26h12"' + s + '/><circle cx="32" cy="45" r="6"' + s + '/>',
+    3: '<path d="M16 19l10 6-10 6M48 19l-10 6 10 6M19 48q6-9 13 0t13 0"' + s + '/>',
+    s: '<path d="M16 27q6 6 12 0M36 27q6 6 12 0M27 45h10"' + s + '/>',
+  };
+  return '<svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="30" fill="#fffdf6" stroke="#3a3a37" stroke-width="3"/>' + parts[kind] + '</svg>';
+}
+
+function win(room) {
+  if (!room.id) {
+    const w = el("div", "win fe");
+    w.appendChild(el("span", "wn", room.name));
+    w.appendChild(el("span", "ws", "準備中"));
+    return w;
+  }
+  const w = el("button", "win");
+  w.type = "button";
+  w.onclick = () => openHistory(room);
+  const d = latest[room.id];
+  const stale = !d || Date.now() - d.time >= STALE_MIN * 60000;
+  const k = stale ? "s" : (CO2_LEVEL[d.co2Label] ?? 0);
+  w.classList.add("f" + k);
+  w.innerHTML = face(k);
+  w.appendChild(el("span", "wn", room.name));
+  if (!stale) w.appendChild(el("span", "wv", (d.co2 ?? "--") + "ppm"));
+  w.appendChild(el("span", "ws", stale ? "おやすみ中（届いていません）" : MOODS[k]));
+  return w;
+}
+
+function renderSchool(main) {
+  const floors = ROOMS.filter(f => f.floor !== "テスト");
+  const sc = el("div", "school");
+  sc.appendChild(el("div", "roof"));
+  const walls = el("div", "walls");
+  for (const f of floors) {
+    const row = el("div", "storey");
+    row.appendChild(el("div", "fl", f.floor));
+    f.rooms.forEach(r => row.appendChild(win(r)));
+    walls.appendChild(row);
+  }
+  sc.appendChild(walls);
+  main.appendChild(sc);
+  for (const f of ROOMS.filter(f => f.floor === "テスト")) {
+    for (const r of f.rooms) {
+      const a = el("div", "school annex");
+      a.appendChild(el("div", "roof"));
+      const w = el("div", "walls");
+      w.appendChild(el("div", "fl2", f.floor));
+      w.appendChild(win(r));
+      a.appendChild(w);
+      main.appendChild(a);
+    }
+  }
+}
+
+let view = "school";
+function renderViews() {
+  document.getElementById("views").replaceChildren(...[["school", "校舎"], ["list", "一覧"]].map(([id, label]) => {
+    const b = el("button", "btn" + (view === id ? " on" : ""), label);
+    b.onclick = () => { view = id; render(); };
+    return b;
+  }));
+}
+
 function render() {
+  renderViews();
   const main = document.getElementById("main");
   main.replaceChildren();
+  if (view === "school") return renderSchool(main);
   for (const f of ROOMS) {
     const s = el("section", "floor");
     s.appendChild(el("h2", "", f.floor));
@@ -210,6 +325,7 @@ const RANGES = [
   { label: "昨日",   from: -1,  to: 0, bucket: 5 },
   { label: "1週間",  from: -6,  to: 1, bucket: 30 },
   { label: "1か月",  from: -29, to: 1, bucket: 120 },
+  { label: "1週間の色", from: -6, to: 1, heat: true },
 ];
 const SERIES = [
   { title: "CO2",  unit: "ppm", col: 1, digits: 0 },
@@ -263,11 +379,11 @@ function loadHistory(i) {
     for (const row of res.table.rows) {
       const x = row.c.map(c => c ? c.v : null);
       const m = /Date\((\d+),(\d+),(\d+),(\d+),(\d+),(\d+)\)/.exec(x[0] || "");
-      if (m) rows.push([new Date(m[1], m[2], m[3], m[4], m[5], m[6]).getTime(), x[1], x[2], x[3], x[4]]);
+      if (m) rows.push([new Date(m[1], m[2], m[3], m[4], m[5], m[6]).getTime(), x[1], x[2], x[3], x[4], x[5]]);
     }
     drawHistory(rows, t0, t1, r);
   };
-  const q = "select A,D,F,G,H where B = '" + histRoom.id.replace(/'/g, "") + "' and A >= " +
+  const q = "select A,D,F,G,H,E where B = '" + histRoom.id.replace(/'/g, "") + "' and A >= " +
     sqlTime(t0) + " and A < " + sqlTime(t1) + " order by A";
   s.src = "https:/" + "/docs.google.com/spreadsheets/d/" + SHEET_ID +
     "/gviz/tq?tqx=out:json;responseHandler:" + cb + "&sheet=" + encodeURIComponent(SHEET_NAME) +
@@ -281,10 +397,60 @@ function drawHistory(rows, t0, t1, r) {
   const root = document.getElementById("hcharts");
   root.replaceChildren();
   if (!rows.length) { msg.textContent = "この期間のデータはありません。"; return; }
+  if (r.heat) {
+    msg.textContent = "1時間ごとに、いちばんこもった時の色です。マスを押すと値が出ます。";
+    return drawHeat(root, rows, t0);
+  }
   msg.textContent = r.bucket > 5
     ? (r.bucket >= 60 ? r.bucket / 60 + "時間" : r.bucket + "分") + "ごとの平均です。線が切れている所は、データがない時間です。"
     : "線が切れている所は、データがない時間です。";
   for (const sr of SERIES) root.appendChild(chart(rows, t0, t1, r, sr));
+}
+
+// 曜日 × 時間（7時〜19時台）のマス目。色は CO2判定のうち、その1時間でいちばん重いもの
+function drawHeat(root, rows, t0) {
+  const H0 = 7, H1 = 19, cells = new Map();
+  for (const x of rows) {
+    const d = new Date(x[0]), h = d.getHours();
+    if (h < H0 || h > H1 || typeof x[1] !== "number") continue;
+    const k = d.toDateString() + h;
+    const o = cells.get(k) || { max: -Infinity, level: 0 };
+    o.max = Math.max(o.max, x[1]);
+    o.level = Math.max(o.level, CO2_LEVEL[x[5]] ?? 0);
+    cells.set(k, o);
+  }
+  const grid = el("div", "heat");
+  grid.style.gridTemplateColumns = "46px repeat(" + (H1 - H0 + 1) + ", minmax(0, 1fr))";
+  grid.appendChild(el("span"));
+  for (let h = H0; h <= H1; h++) grid.appendChild(el("span", "", (h - H0) % 2 ? "" : String(h)));
+  const info = el("div");
+  info.id = "heatinfo";
+  const base = new Date(t0);
+  for (let i = 0; i < 7; i++) {
+    const day = new Date(base.getFullYear(), base.getMonth(), base.getDate() + i);
+    const label = (day.getMonth() + 1) + "/" + day.getDate() + " " + "日月火水木金土"[day.getDay()];
+    grid.appendChild(el("span", "", label));
+    for (let h = H0; h <= H1; h++) {
+      const o = cells.get(day.toDateString() + h);
+      if (!o) { grid.appendChild(el("span", "cell")); continue; }
+      const b = el("button", "cell h" + o.level);
+      b.type = "button";
+      const text = label + "曜 " + h + "時台　最高 " + o.max + "ppm";
+      b.title = text;
+      b.setAttribute("aria-label", text);
+      b.onclick = () => { info.textContent = text; };
+      grid.appendChild(b);
+    }
+  }
+  root.appendChild(grid);
+  const lg = el("div", "legend");
+  [["#a9d97a", "良好"], ["#f5dc4e", "要注意"], ["#f39a3d", "換気推奨"], ["#dc4a42", "換気必要"], ["#eef1f4", "データなし"]].forEach(([c, t]) => {
+    const s = el("span"), i = el("i");
+    i.style.background = c;
+    s.append(i, t);
+    lg.appendChild(s);
+  });
+  root.append(lg, info);
 }
 
 function chart(rows, t0, t1, r, sr) {
