@@ -138,8 +138,8 @@ const SHEET_NAME = "受信データ";
 const STALE_MIN = 20;   // スプレッドシート側の停止通知と同じ 20分
 
 // 色は、スプレッドシートに入っている判定の文字で決める（しきい値はここでは持たない）
-const CO2_LEVEL  = { "良好": 0, "要注意": 1, "換気推奨": 2, "換気必要": 3 };
-const WBGT_LEVEL = { "ほぼ安全": 0, "注意": 1, "警戒": 2, "厳重警戒": 3, "危険": 3 };
+const CO2_LEVEL  = { "良好": 0, "換気推奨": 1, "換気必要": 2, "要注意": 3 };
+const WBGT_LEVEL = { "ほぼ安全": 0, "注意": 1, "警戒": 2, "厳重警戒": 3, "運動は原則中止": 3 };
 
 let latest = {}, loadedAt = null;
 
@@ -444,7 +444,7 @@ function drawHeat(root, rows, t0) {
   }
   root.appendChild(grid);
   const lg = el("div", "legend");
-  [["#a9d97a", "良好"], ["#f5dc4e", "要注意"], ["#f39a3d", "換気推奨"], ["#dc4a42", "換気必要"], ["#eef1f4", "データなし"]].forEach(([c, t]) => {
+  [["#a9d97a", "良好"], ["#f5dc4e", "換気推奨"], ["#f39a3d", "換気必要"], ["#dc4a42", "要注意"], ["#eef1f4", "データなし"]].forEach(([c, t]) => {
     const s = el("span"), i = el("i");
     i.style.background = c;
     s.append(i, t);
